@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IMEI Check</title>
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+</head>
+<body style="margin:0">
+<div id="root" style="padding:16px;font-family:sans-serif">Loading... If this stays, check your internet and open the file in Chrome.</div>
+<script>
+window.onerror = function (msg) { document.getElementById("root").textContent = "Error: " + msg; };
+</script>
+<script>
+"use strict";
+const { useState } = React;
+const icon = (d) => ({ size = 24, className = "" }) => (React.createElement("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "2", strokeLinecap: "round", strokeLinejoin: "round", className: className, "aria-hidden": "true" },
+    React.createElement("path", { d: d })));
+const Phone = icon("M7 2h10a2 2 0 012 2v16a2 2 0 01-2 2H7a2 2 0 01-2-2V4a2 2 0 012-2zM11 18h2");
+const Keyboard = icon("M4 5h16a2 2 0 012 2v10a2 2 0 01-2 2H4a2 2 0 01-2-2V7a2 2 0 012-2zM6 9h.01M10 9h.01M14 9h.01M18 9h.01M7 15h10");
+const FileCheck = icon("M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8zM14 2v6h6M9 15l2 2 4-4");
+const ChevronDown = icon("M6 9l6 6 6-6");
+const Copy = icon("M9 9h11v11H9zM5 15H4V4h11v1");
+const Download = icon("M12 3v12M7 10l5 5 5-5M4 21h16");
+const Loader2 = icon("M21 12a9 9 0 11-6-8.5");
+const Check = icon("M20 6L9 17l-5-5");
+const AlertCircle = icon("M12 2a10 10 0 100 20 10 10 0 000-20zM12 8v4M12 16h.01");
+const ShieldCheck = icon("M12 2l8 3v6c0 5-3.500 9-8 11-4.500-2-8-6-8-11V5zM9 12l2 2 4-4");
+/* ---------- API layer: swap the body of checkDeviceIMEI for a real provider ---------- */
+const DEVICES = [
+    { brand: "Apple", model: "iPhone 15 Pro Max - 256GB Natural Titanium", country: "China", carrier: "Unlocked" },
+    { brand: "Samsung", model: "Galaxy S24 Ultra - 512GB Titanium Gray", country: "Vietnam", carrier: "Unlocked" },
+    { brand: "Google", model: "Pixel 8 Pro - 128GB Obsidian", country: "Vietnam", carrier: "Locked" },
+    { brand: "OnePlus", model: "OnePlus 12 - 256GB Silky Black", country: "India", carrier: "Unlocked" },
+];
+const isoDate = (d) => d.toISOString().slice(0, 10);
+const addDays = (iso, n) => {
+    const d = new Date(iso + "T00:00:00Z");
+    d.setUTCDate(d.getUTCDate() + n);
+    return isoDate(d);
+};
+async function checkDeviceIMEI(imei) {
+    // Real API: call YOUR backend here (never put a provider key in the browser):
+    //   const res = await fetch(`/api/imei/${imei}`);
+    //   if (!res.ok) throw new Error("Lookup failed. Try again in a minute.");
+    //   return res.json();   // return the same shape as below, without isMock
+    await new Promise((r) => setTimeout(r, 1100));
+    const seed = [...imei].reduce((s, c, i) => s + Number(c) * (i + 1), 0);
+    const sample = imei === "490154203237518";
+    const device = DEVICES[sample ? 0 : seed % DEVICES.length];
+    const activationDate = sample ? "2023-10-14" : addDays("2023-01-01", seed % 1000);
+    const coverageEnd = addDays(activationDate, 365);
+    return {
+        isMock: true,
+        imei,
+        brand: device.brand,
+        model: device.model,
+        activationDate,
+        purchaseDate: addDays(activationDate, -(seed % 4)),
+        serial: "DEMO" + imei.slice(8, 14) + (seed % 90 + 10),
+        country: device.country,
+        carrierLock: device.carrier,
+        blacklist: "Clean",
+        activated: true,
+        coverageEnd,
+    };
+}
+/* ---------- helpers ---------- */
+const passesLuhn = (n) => [...n].reverse().reduce((sum, c, i) => {
+    let d = Number(c) * (i % 2 ? 2 : 1);
+    return sum + (d > 9 ? d - 9 : d);
+}, 0) % 10 === 0;
+const pretty = (iso) => new Date(iso + "T00:00:00Z").toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+const warrantyActive = (r) => r.coverageEnd >= isoDate(new Date());
+const reportLines = (r) => [
+    "Device activation report" + (r.isMock ? " (DEMO DATA - not a real lookup)" : ""),
+    `Model: ${r.model}`,
+    `First activation: ${pretty(r.activationDate)}`,
+    `Estimated purchase: ${pretty(r.purchaseDate)}`,
+    `IMEI: ${r.imei}`,
+    `Serial number: ${r.serial}`,
+    `Country of origin: ${r.country}`,
+    `Carrier lock: ${r.carrierLock}`,
+    `Blacklist: ${r.blacklist}`,
+    `Warranty: ${warrantyActive(r) ? "Active" : "Expired"} (coverage ends ${pretty(r.coverageEnd)})`,
+];
+// Tiny dependency-free PDF writer (ASCII text only)
+function downloadPDF(r) {
+    const esc = (s) => s.replace(/[^\x20-\x7E]/g, "").replace(/([\\()])/g, "\\$1");
+    const body = reportLines(r)
+        .map((l, i) => `BT /F1 ${i ? 12 : 16} Tf 56 ${780 - i * 28} Td (${esc(l)}) Tj ET`)
+        .join("\n");
+    const objs = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        `<< /Length ${body.length} >>\nstream\n${body}\nendstream`,
+    ];
+    let pdf = "%PDF-1.4\n";
+    const offsets = objs.map((o, i) => {
+        const at = pdf.length;
+        pdf += `${i + 1} 0 obj\n${o}\nendobj\n`;
+        return at;
+    });
+    const xref = pdf.length;
+    pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+    pdf += offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("");
+    pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+    const url = URL.createObjectURL(new Blob([pdf], { type: "application/pdf" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `imei-report-${r.imei}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+/* ---------- theme ---------- */
+const CSS = `
+:root{color-scheme:light;--bg:#eef1f6;--card:#ffffff;--ink:#14213d;--mute:#566079;--line:#d5dbe7;--blue:#2446d8;--onblue:#ffffff;--ok:#0f6b42;--okbg:#dcf3e6;--bad:#a3271f;--badbg:#fbe3e1}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f1524;--card:#18213a;--ink:#eef1f8;--mute:#a7b0c8;--line:#2d3858;--blue:#8da4ff;--onblue:#0f1524;--ok:#7ce0ac;--okbg:#123a2a;--bad:#ffaaa3;--badbg:#48201f}}
+.app{background:var(--bg);color:var(--ink);font-family:"Avenir Next",Avenir,"Segoe UI",system-ui,sans-serif}
+.card{background:var(--card);border:1px solid var(--line)}
+.mute{color:var(--mute)} .blue{color:var(--blue)}
+.btn{background:var(--blue);color:var(--onblue)}
+.field{background:var(--card);border:2px solid var(--line);color:var(--ink);font-variant-numeric:tabular-nums}
+.field:focus{border-color:var(--blue);outline:none}
+.app button:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.slot{border-bottom:3px solid var(--line)} .slot.on{border-color:var(--blue)}
+.ok{background:var(--okbg);color:var(--ok)} .bad{background:var(--badbg);color:var(--bad)}
+.rule{border-color:var(--line)}
+`;
+const Badge = ({ good, children }) => (React.createElement("span", { className: `inline-flex items-center gap-1 rounded-full px-3 py-1 text-sm font-semibold ${good ? "ok" : "bad"}` },
+    good ? React.createElement(Check, { size: 14 }) : React.createElement(AlertCircle, { size: 14 }),
+    children));
+/* The 15 digits, grouped the way an IMEI is actually built */
+function DigitStrip({ value }) {
+    const groups = [["Model code", 0, 8], ["Unit number", 8, 14], ["Check", 14, 15]];
+    return (React.createElement("div", { className: "flex gap-2 mt-4", "aria-hidden": "true" }, groups.map(([name, a, b]) => (React.createElement("div", { key: name, style: { flex: b - a === 1 ? 2 : b - a }, className: "min-w-0" },
+        React.createElement("div", { className: "flex gap-1" }, Array.from({ length: b - a }, (_, i) => (React.createElement("span", { key: i, className: `slot flex-1 text-center text-sm font-bold h-6 ${value[a + i] ? "on" : ""}` }, value[a + i] || "")))),
+        React.createElement("div", { className: "mute text-xs mt-1 truncate" }, name))))));
+}
+function Report({ r }) {
+    const [copied, setCopied] = useState(false);
+    const copy = async () => {
+        const text = reportLines(r).join("\n");
+        try {
+            await navigator.clipboard.writeText(text);
+        }
+        catch {
+            const t = document.createElement("textarea");
+            t.value = text;
+            document.body.appendChild(t);
+            t.select();
+            const done = document.execCommand("copy");
+            t.remove();
+            if (!done)
+                return;
+        }
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+    };
+    const specs = [
+        ["IMEI", r.imei],
+        ["Serial number", r.serial],
+        ["Country of origin", r.country],
+        ["Carrier lock", r.carrierLock],
+        ["Coverage ends", pretty(r.coverageEnd)],
+        ["Brand", r.brand],
+    ];
+    return (React.createElement("section", { className: "card rounded-2xl p-5 md:p-8 mt-8", "aria-live": "polite" },
+        r.isMock && React.createElement("p", { className: "bad rounded-lg px-3 py-2 text-sm mb-4" }, "Demo data. This is not a real lookup, so don't rely on it when buying a phone."),
+        React.createElement("h2", { className: "text-xl md:text-2xl font-bold" }, r.model),
+        React.createElement("div", { className: "flex flex-wrap gap-2 mt-3" },
+            React.createElement(Badge, { good: r.activated }, r.activated ? "Activated" : "Not activated"),
+            React.createElement(Badge, { good: warrantyActive(r) },
+                "Warranty ",
+                warrantyActive(r) ? "active" : "expired"),
+            React.createElement(Badge, { good: r.blacklist === "Clean" }, r.blacklist),
+            React.createElement(Badge, { good: r.carrierLock === "Unlocked" }, r.carrierLock)),
+        React.createElement("div", { className: "border-t border-b rule py-5 my-5 grid gap-4 md:grid-cols-2" },
+            React.createElement("div", null,
+                React.createElement("div", { className: "mute text-sm" }, "First activation date"),
+                React.createElement("div", { className: "blue text-3xl md:text-4xl font-bold" }, pretty(r.activationDate))),
+            React.createElement("div", null,
+                React.createElement("div", { className: "mute text-sm" }, "Estimated purchase date"),
+                React.createElement("div", { className: "text-2xl md:text-3xl font-bold" }, pretty(r.purchaseDate)))),
+        React.createElement("dl", { className: "grid grid-cols-2 md:grid-cols-3 gap-4" }, specs.map(([k, v]) => (React.createElement("div", { key: k, className: "min-w-0" },
+            React.createElement("dt", { className: "mute text-sm" }, k),
+            React.createElement("dd", { className: "font-semibold break-words" }, v))))),
+        React.createElement("div", { className: "flex flex-col sm:flex-row gap-3 mt-6" },
+            React.createElement("button", { onClick: copy, className: "card flex items-center justify-center gap-2 rounded-xl px-5 py-3 font-semibold" },
+                copied ? React.createElement(Check, { size: 18 }) : React.createElement(Copy, { size: 18 }),
+                " ",
+                copied ? "Report copied" : "Copy report"),
+            React.createElement("button", { onClick: () => downloadPDF(r), className: "btn flex items-center justify-center gap-2 rounded-xl px-5 py-3 font-semibold" },
+                React.createElement(Download, { size: 18 }),
+                " Download PDF receipt"))));
+}
+const STEPS = [
+    [Phone, "Dial *#06#", "Your phone shows its IMEI on screen. You can also find it in Settings, under About."],
+    [Keyboard, "Enter the IMEI", "Type or paste all 15 digits. We check the number is valid before looking it up."],
+    [FileCheck, "Get the report", "See the activation date, warranty and lock status, then copy or download it."],
+];
+const FAQS = [
+    ["Is my IMEI stored?", "No. This app keeps it in memory only while the page is open. If you connect a lookup provider, check its privacy policy too."],
+    ["Which brands are covered?", "This demo returns sample results for Apple, Samsung, Google and OnePlus. Real coverage depends on the provider you connect."],
+    ["How accurate is the purchase date?", "It's an estimate based on activation. A store receipt is the only proof of purchase."],
+    ["Why was my IMEI rejected?", "An IMEI is 15 digits and its last digit is a checksum. A single typo usually breaks it."],
+];
+function App() {
+    const [imei, setImei] = useState("");
+    const [report, setReport] = useState(null);
+    const [error, setError] = useState("");
+    const [loading, setLoading] = useState(false);
+    const [open, setOpen] = useState(null);
+    const onChange = (e) => {
+        setImei(e.target.value.replace(/\D/g, "").slice(0, 15));
+        setError("");
+        setReport(null);
+    };
+    const run = async () => {
+        if (loading)
+            return;
+        if (imei.length !== 15)
+            return setError(`Enter all 15 digits. You have ${imei.length}.`);
+        if (!passesLuhn(imei))
+            return setError("That IMEI fails the checksum. Look for a mistyped digit.");
+        setLoading(true);
+        setReport(null);
+        try {
+            setReport(await checkDeviceIMEI(imei));
+        }
+        catch (e) {
+            setError(e.message || "Lookup failed. Try again.");
+        }
+        finally {
+            setLoading(false);
+        }
+    };
+    return (React.createElement("div", { className: "app min-h-screen px-4 py-8 md:py-14" },
+        React.createElement("style", null, CSS),
+        React.createElement("main", { className: "max-w-3xl mx-auto" },
+            React.createElement("header", null,
+                React.createElement("h1", { className: "text-3xl md:text-5xl font-bold leading-tight" }, "When was this phone first activated?"),
+                React.createElement("p", { className: "mute mt-3" }, "Enter its IMEI to see the activation date, warranty and lock status.")),
+            React.createElement("div", { className: "mt-6" },
+                React.createElement("label", { htmlFor: "imei", className: "text-sm font-semibold" }, "IMEI number"),
+                React.createElement("div", { className: "flex flex-col sm:flex-row gap-3 mt-2" },
+                    React.createElement("input", { id: "imei", value: imei, onChange: onChange, onKeyDown: (e) => e.key === "Enter" && run(), inputMode: "numeric", autoComplete: "off", disabled: loading, placeholder: "15-digit IMEI", className: "field flex-1 min-w-0 rounded-xl px-4 py-4 text-lg" }),
+                    React.createElement("button", { onClick: run, disabled: loading, className: "btn flex items-center justify-center gap-2 rounded-xl px-6 py-4 font-bold" },
+                        loading && React.createElement(Loader2, { size: 18, className: "animate-spin" }),
+                        loading ? "Checking" : "Check IMEI")),
+                error && React.createElement("p", { role: "alert", className: "bad rounded-lg px-3 py-2 text-sm mt-3" }, error),
+                React.createElement(DigitStrip, { value: imei }),
+                React.createElement("button", { onClick: () => { setImei("490154203237518"); setError(""); setReport(null); }, disabled: loading, className: "blue underline text-sm mt-3 py-1" }, "Use a sample IMEI")),
+            report && React.createElement(Report, { r: report }),
+            React.createElement("section", { className: "mt-12" },
+                React.createElement("h2", { className: "text-2xl font-bold mb-4" }, "How it works"),
+                React.createElement("ol", { className: "grid gap-4 md:grid-cols-3" }, STEPS.map(([Icon, title, text], i) => (React.createElement("li", { key: title, className: "card rounded-xl p-5" },
+                    React.createElement(Icon, { className: "blue", size: 28 }),
+                    React.createElement("h3", { className: "font-bold mt-3" },
+                        i + 1,
+                        ". ",
+                        title),
+                    React.createElement("p", { className: "mute text-sm mt-1" }, text)))))),
+            React.createElement("section", { className: "mt-12" },
+                React.createElement("h2", { className: "text-2xl font-bold mb-2" }, "Questions"),
+                FAQS.map(([q, a], i) => (React.createElement("div", { key: q, className: "border-b rule" },
+                    React.createElement("button", { onClick: () => setOpen(open === i ? null : i), "aria-expanded": open === i, className: "w-full flex justify-between items-center gap-3 py-4 text-left font-semibold" },
+                        q,
+                        React.createElement(ChevronDown, { size: 18, className: `flex-shrink-0 transform ${open === i ? "rotate-180" : ""}` })),
+                    open === i && React.createElement("p", { className: "mute pb-4 text-sm" }, a))))),
+            React.createElement("footer", { className: "mute text-sm flex items-center gap-2 mt-12" },
+                React.createElement(ShieldCheck, { size: 16 }),
+                " IMEI Check. Your number is not saved."))));
+}
+
+const el = document.getElementById("root");
+el.removeAttribute("style");
+ReactDOM.createRoot(el).render(React.createElement(App));
+</script>
+</body>
+</html>
